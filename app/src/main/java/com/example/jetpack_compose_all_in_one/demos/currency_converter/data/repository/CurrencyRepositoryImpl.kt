@@ -2,6 +2,7 @@ package com.example.jetpack_compose_all_in_one.demos.currency_converter.data.rep
 
 import com.example.jetpack_compose_all_in_one.demos.currency_converter.data.api.CurrencyApiService
 import com.example.jetpack_compose_all_in_one.demos.currency_converter.data.dto.CurrencyResponse
+import kotlinx.coroutines.CancellationException
 import javax.inject.Inject
 
 
@@ -21,20 +22,23 @@ class CurrencyRepositoryImpl @Inject constructor(private val apiService: Currenc
      *         or an error if the operation fails.
      */
     override suspend fun getEURToJPY(): Result<CurrencyResponse> {
-        return try {
-            // Make the network call to fetch EUR to JPY exchange rate
-            val response = apiService.getEURToJPY()
-            // Check if the response is successful and contains data
-            if (response.isSuccessful && response.body() != null) {
-                // If successful, return the currency response wrapped in a success Result
-                Result.success(response.body()!!)
-            } else {
-                // If response is not successful or does not contain data, return a failure Result
-                Result.failure(RuntimeException("Failed to fetch data"))
-            }
-        } catch (e: Exception) {
-            // If an exception occurs during the operation, return a failure Result with the exception
-            Result.failure(e)
-        }
+        // Try the currency API first, then the backup
+        val result = runCatching { fetchFromCurrencyApi() }
+            .recoverCatching { fetchFromBackupApi() }
+        // Never swallow coroutine cancellation
+        result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+        return result
+    }
+
+    private suspend fun fetchFromCurrencyApi(): CurrencyResponse {
+        val body = apiService.getEURRates().body()
+        val jpy = body?.eur?.get("jpy") ?: throw RuntimeException("Failed to fetch data")
+        return CurrencyResponse(date = body.date, jpy = jpy)
+    }
+
+    private suspend fun fetchFromBackupApi(): CurrencyResponse {
+        val body = apiService.getBackupEURToJPY().body()
+        val jpy = body?.rates?.get("JPY") ?: throw RuntimeException("Failed to fetch data")
+        return CurrencyResponse(date = body.date, jpy = jpy)
     }
 }
